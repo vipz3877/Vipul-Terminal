@@ -55,12 +55,6 @@ except Exception as _fp_e:      # app still runs; footprint just shows as unavai
     FP, FP_IMPORT_ERR = None, str(_fp_e)
 
 try:
-    import gann_astro as GA
-    GA_ERR = ""
-except Exception as _ga_e:
-    GA, GA_ERR = None, str(_ga_e)
-
-try:
     from streamlit_autorefresh import st_autorefresh
 except ImportError:
     st_autorefresh = None
@@ -2063,7 +2057,7 @@ def fetch_daily_candles(scrip, seg, token, client_id):
         try:
             r = requests.post(f"{BASE_URL}/charts/historical", headers=auth_headers(token, client_id),
                               json={"securityId": str(scrip), "exchangeSegment": seg, "instrument": "INDEX",
-                                    "expiryCode": 0, "fromDate": (today - timedelta(days=95)).isoformat(),
+                                    "expiryCode": 0, "fromDate": (today - timedelta(days=35)).isoformat(),
                                     "toDate": to_date.isoformat()}, timeout=12)
             check(r)
             d = r.json()
@@ -3579,7 +3573,7 @@ with st.sidebar:
         st.caption("Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to secrets.")
     auto_refresh = st.toggle("AUTO REFRESH (30 SEC)", value=True)
     force_run = st.button("FORCE AI RUN", use_container_width=True)
-    if auto_refresh and st_autorefresh and market_open_now(datetime.now(IST)):
+    if auto_refresh and st_autorefresh:
         st_autorefresh(interval=30000, limit=None, key="bbg")
     elif auto_refresh:
         st.caption("Auto refresh needs: pip install streamlit-autorefresh")
@@ -3774,32 +3768,6 @@ if alerts_on and tg_token and tg_chat:
     # Retry previously failed Telegram/webhook deliveries on subsequent app reruns.
     alert_results += process_alert_queue(alert_cfg)
 
-    # Decoupled Pure Gann & Pure Vedic critical-event Telegram alerts (market open only)
-    if GA is not None and market_open_now(now_ist):
-        _ga_anchor = round(float(prev_close or spot), 2)
-        _ga_lv = GA.gann_sq9_levels(_ga_anchor)
-        _ga_tb = GA.evaluate_5m_two_bar(intraday or _xi, _ga_lv)
-        _ga_sw = GA.compute_gann_3day_swings(candles_pre)
-        _ga_st = GA.gann_structural_filters(candles_pre, float(spot), now_ist.date().isoformat())
-        _ga_sig = GA.build_pure_gann_signal(float(spot), _ga_lv, _ga_tb, _ga_sw)
-        _g_msg = GA.build_pure_gann_telegram_alert(idx_name, float(spot), _ga_lv, _ga_sig, _ga_sw, _ga_st)
-        if _g_msg:
-            _g_key = f"pure_gann_{idx_name}_{now_ist.date().isoformat()}_{_ga_sig.get('badge')}"
-            alert_results += fire_alert(_g_key, _g_msg, 30, alert_cfg)
-
-        _v_live = GA.compute_vedic_state(now_ist.replace(second=0, microsecond=0))
-        _v_msg = GA.build_pure_vedic_telegram_alert(now_ist, _v_live)
-        if _v_msg:
-            _v_state = GA.vedic_alert_state_key(now_ist, _v_live)
-            _v_prev_state = st.session_state.get("_last_vedic_alert_state")
-            _v_cd = 5 if (_v_prev_state and _v_prev_state != _v_state) else 60
-            _v_key = f"pure_vedic_{abs(hash(_v_state)) % 10**10}"
-            _sent_v = fire_alert(_v_key, _v_msg, _v_cd, alert_cfg)
-            alert_results += _sent_v
-            if _sent_v:
-                st.session_state["_last_vedic_alert_state"] = _v_state
-
-
 # ============================================================
 # DASHBOARD HEADER
 # ============================================================
@@ -3822,10 +3790,9 @@ for _row in health_rows:
     _hc[_row["Status"]] += 1
 st.caption(f"DATA HEALTH: {_hc['OK']} OK · {_hc['WARN']} warn · {_hc['FAIL']} fail")
 
-tab0, tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9, tab10, tab11, tab12, tab13 = st.tabs([
+tab0, tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9, tab10, tab11 = st.tabs([
     "🛡️ Trade Desk", "📊 Dashboard & Engine", "📐 Day Levels", "🧭 Exhaustion", "🎯 Premium Scanner",
-    "🤖 AI Council & News", "📋 Option Chain", "📒 Scorecard", "🩺 Data Health", "📈 GEX & Skew",
-    "🧾 Manual Trades", "🏦 Footprint", "📐 W.D. Gann Engine", "🌌 Vedic Astrology"])
+    "🤖 AI Council & News", "📋 Option Chain", "📒 Scorecard", "🩺 Data Health", "📈 GEX & Skew", "🧾 Manual Trades", "🏦 Footprint"])
 
 with tab1:
     status = m["status"]
@@ -4477,331 +4444,3 @@ with tab0:
         st.warning("CAUTION: " + ", ".join(r["Check"] for r in _warns) + ". Entry is your call; consider smaller size.")
     else:
         st.success("GO: all checks pass. Execute manually and respect your stop.")
-
-
-# ============================================================
-# DECOUPLED TABS: PURE W.D. GANN ENGINE & PURE VEDIC ASTROLOGY (LARGE READABLE UI)
-# ============================================================
-_ga_fragment = getattr(st, "fragment", lambda fn: fn)
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def _cached_vedic_state(dt_minute_iso):
-    if GA is None:
-        return {"ok": False, "error": GA_ERR}
-    dt = datetime.fromisoformat(dt_minute_iso)
-    return GA.compute_vedic_state(dt)
-
-
-@st.cache_data(ttl=600, show_spinner=False)
-def _cached_full_day_plan(date_iso):
-    if GA is None:
-        return {"ok": False, "error": GA_ERR}
-    dt = datetime.fromisoformat(date_iso + "T09:30:00+05:30")
-    return GA.build_full_day_vedic_plan(dt)
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def _cached_roadmap(date_iso):
-    if GA is None:
-        return pd.DataFrame()
-    dt = datetime.fromisoformat(date_iso + "T09:30:00+05:30")
-    return GA.compute_10day_roadmap(dt)
-
-
-st.markdown("""
-<style>
-.ga-grid-4 { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:14px; margin:14px 0; }
-.ga-grid-3 { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px; margin:12px 0; }
-.ga-grid-2 { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:14px; margin:12px 0; }
-@media (max-width: 900px) { .ga-grid-4, .ga-grid-3 { grid-template-columns:repeat(2, minmax(0,1fr)); } .ga-grid-2 { grid-template-columns:1fr; } }
-.ga-card {
-  background: linear-gradient(180deg, #161616 0%, #0b0b0b 100%);
-  border: 1px solid #333;
-  border-left: 5px solid #ff9800;
-  border-radius: 8px;
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 112px;
-}
-.ga-card.bull { border-left-color: #00e676; }
-.ga-card.bear { border-left-color: #ff1744; }
-.ga-card.warn { border-left-color: #ffab00; }
-.ga-card.info { border-left-color: #29b6f6; }
-.ga-lbl { font-size: 13px; font-weight: 700; color: #ffb74d; letter-spacing: 1.3px; text-transform: uppercase; margin-bottom: 6px; }
-.ga-val { font-size: 22px; font-weight: 800; color: #ffffff; line-height: 1.3; word-break: break-word; }
-.ga-sub { font-size: 14px; color: #e0e0e0; margin-top: 8px; line-height: 1.4; }
-.ga-verdict-box {
-  background: #121212;
-  border-radius: 8px;
-  padding: 18px 20px;
-  margin: 12px 0 16px 0;
-}
-.ga-verdict-title { font-size: 24px; font-weight: 800; line-height: 1.3; margin: 6px 0; }
-.ga-verdict-body { font-size: 16px; color: #f0f0f0; line-height: 1.5; margin-top: 6px; }
-.ga-badge {
-  display: inline-block; padding: 4px 12px; border-radius: 4px;
-  font-size: 13px; font-weight: 800; letter-spacing: 1.1px; text-transform: uppercase;
-}
-.ga-bar-wrap { background:#181818; border:1px solid #333; border-radius:8px; padding:14px 16px; margin:12px 0; }
-.ga-track { position:relative; height:14px; background:#262626; border-radius:7px; margin:12px 0 8px 0; overflow:visible; }
-.ga-fill { height:100%; border-radius:7px; }
-.ga-pin {
-  position:absolute; top:-4px; width:5px; height:22px; background:#ffffff;
-  border-radius:2px; box-shadow:0 0 10px #ffffff; transform:translateX(-50%);
-}
-.ga-scale { display:flex; justify-content:space-between; font-size:13px; color:#ccc; }
-/* Larger readable radio & table text */
-div[data-testid="stRadio"] label p { font-size: 16px !important; font-weight: 600 !important; }
-div[data-testid="stDataFrame"] { font-size: 15px !important; }
-</style>
-""", unsafe_allow_html=True)
-
-_now_min_iso = now_ist.replace(second=0, microsecond=0).isoformat()
-_anchor_default = round(float(prev_close or spot), 2)
-
-
-@_ga_fragment
-def _render_gann_tab():
-    st.markdown("### 📐 W.D. GANN / HIMA REDDY EXECUTION ENGINE (100% PURE GANN — BOOKS #1–#12)")
-    if GA is None:
-        st.error(f"gann_astro.py not loaded: {GA_ERR}")
-        return
-
-    ctrl1, ctrl2, ctrl3 = st.columns([1.4, 1.2, 1.4])
-    _anchor_mode = ctrl1.selectbox(
-        "GANN ANCHOR SOURCE",
-        ["Prev D1 Close (Auto)", "Custom Anchor Price"],
-        key="ga_anchor_mode",
-    )
-    if _anchor_mode == "Custom Anchor Price":
-        _anchor_val = ctrl2.number_input("CUSTOM ANCHOR", min_value=100.0, value=_anchor_default, step=5.0, key="ga_custom_anchor")
-    else:
-        _anchor_val = _anchor_default
-        ctrl2.markdown(f"<div style='padding-top:28px;font-size:15px;color:#ccc;'>Anchor: <b style='color:#fff;'>{_anchor_val:,.2f}</b></div>", unsafe_allow_html=True)
-
-    _sim_spot_on = ctrl3.toggle("SIMULATE SPOT (WHAT-IF)", value=False, key="ga_sim_on")
-    _eff_spot = float(spot)
-    if _sim_spot_on:
-        _eff_spot = st.slider(
-            "SIMULATED SPOT PRICE",
-            min_value=float(round(_anchor_val - 450, 0)),
-            max_value=float(round(_anchor_val + 450, 0)),
-            value=float(round(spot, 1)),
-            step=5.0,
-            key="ga_sim_spot",
-        )
-
-    _gann = GA.gann_sq9_levels(_anchor_val)
-    _tb = GA.evaluate_5m_two_bar(intraday or _xi, _gann)
-    _swings = GA.compute_gann_3day_swings(candles_pre)
-    _csig = GA.build_pure_gann_signal(_eff_spot, _gann, _tb, _swings)
-    _struct = GA.gann_structural_filters(candles_pre, _eff_spot, now_ist.date().isoformat())
-    _e8_df, _e8_meta = GA.gann_eighths(candles_pre, _eff_spot)
-    _pct_df = GA.gann_price_percentage_levels(candles_pre, _eff_spot)
-    _cyc_df = GA.gann_time_cycle_radar(candles_pre, now_ist)
-    _deg4_df = GA.gann_intraday_4m_degrees(now_ist)
-
-    _flash_cls = "flash-green" if _csig["color"] == "#00e676" else ("flash-red" if _csig["color"] == "#ff1744" else "flash-amber")
-    st.markdown(
-        f"<div class='ga-verdict-box {_flash_cls}' style='border:2px solid {_csig['color']};'>"
-        f"<div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;'>"
-        f"<span class='ga-lbl' style='margin:0;'>PURE W.D. GANN BINARY SIGNAL (SQ9 + 5M 2-BAR + 3D SWINGS)</span>"
-        f"<span class='ga-badge' style='background:{_csig['color']};color:#000;'>{esc(_csig['badge'])}</span></div>"
-        f"<div class='ga-verdict-title' style='color:{_csig['color']};'>{esc(_csig['signal'])}</div>"
-        f"<div class='ga-verdict-body'>{esc(_csig['action'])}</div></div>",
-        unsafe_allow_html=True,
-    )
-
-    _g_min, _g_max = _gann["s3"], _gann["r3"]
-    _g_pct = max(0.0, min(100.0, (_eff_spot - _g_min) / max(_g_max - _g_min, 1.0) * 100.0))
-    st.markdown(
-        f"<div class='ga-bar-wrap'>"
-        f"<div style='display:flex;justify-content:space-between;font-size:14px;'>"
-        f"<span style='color:#ff9800;font-weight:700;'>GANN SQ9 INTRADAY BATTLEFIELD (180° FLOOR → 180° CEILING)</span>"
-        f"<span style='color:#fff;'>Spot: <b>{_eff_spot:,.2f}</b> ({_g_pct:.1f}% of 180° span)</span></div>"
-        f"<div class='ga-track'>"
-        f"<div class='ga-fill' style='width:100%;background:linear-gradient(90deg,#ff1744 0%,#ffab00 50%,#00e676 100%);opacity:0.45;'></div>"
-        f"<div class='ga-pin' style='left:{_g_pct:.1f}%;'></div>"
-        f"</div>"
-        f"<div class='ga-scale'>"
-        f"<span>D-S3 {_gann['s3']:,.0f}</span><span>D-S1 {_gann['s1']:,.0f}</span>"
-        f"<span style='color:#ff9800;font-weight:700;'>Pivot {_gann['pivot']:,.0f}</span>"
-        f"<span>D-R1 {_gann['r1']:,.0f}</span><span>D-R3 {_gann['r3']:,.0f}</span>"
-        f"</div></div>",
-        unsafe_allow_html=True,
-    )
-
-    _tb_val = f"{_tb['bars']} Closed Bars" if _tb["ready"] else "Waiting for Bars"
-    _tb_sub = f"Long SL: {_tb['sl_long']}  |  Short SL: {_tb['sl_short']}" if _tb["ready"] else "Needs ≥ 3 closed 5m candles"
-    _m50_val = f"{_e8_meta.get('mid50', 0):,.2f}" if _e8_meta else "—"
-    _m50_sub = f"Spot at {_e8_meta.get('spot_pct', 0):.1f}% of 60d range" if _e8_meta else "Loading 60d history"
-    _sw_val = _swings["trend"] if _swings.get("ready") else "Collecting 3D Swings"
-    _sw_sub = f"Top: {_swings['last_top']}  |  Bot: {_swings['last_bot']}" if _swings.get("ready") else "Needs daily OHLC history"
-    st.markdown(
-        f"<div class='ga-grid-4'>"
-        f"<div class='ga-card bull'><div class='ga-lbl'>D-R1 (45° BUY CE)</div><div class='ga-val'>{_gann['r1']:,.2f}</div><div class='ga-sub'>T1: {_gann['r2']:,.0f}  |  T2: {_gann['r3']:,.0f}</div></div>"
-        f"<div class='ga-card bear'><div class='ga-lbl'>D-S1 (45° BUY PE)</div><div class='ga-val'>{_gann['s1']:,.2f}</div><div class='ga-sub'>T1: {_gann['s2']:,.0f}  |  T2: {_gann['s3']:,.0f}</div></div>"
-        f"<div class='ga-card info'><div class='ga-lbl'>3-DAY GANN SWING</div><div class='ga-val' style='font-size:18px;'>{esc(_sw_val)}</div><div class='ga-sub'>{esc(_sw_sub)}</div></div>"
-        f"<div class='ga-card warn'><div class='ga-lbl'>60D GANN 50% LINE</div><div class='ga-val'>{_m50_val}</div><div class='ga-sub'>{_m50_sub} ({_tb_val})</div></div>"
-        f"</div>",
-        unsafe_allow_html=True,
-    )
-
-    st.markdown(
-        f"<div class='ga-grid-2'>"
-        f"<div class='ga-card {_struct['b4w_tone']}'><div class='ga-lbl'>4-WEEK BREAKOUT RULE</div><div class='ga-val' style='font-size:18px;'>{esc(_struct['breakout_4w'])}</div></div>"
-        f"<div class='ga-card {_struct['fri_tone']}'><div class='ga-lbl'>FRIDAY HIGH/LOW WEEKLY RULE</div><div class='ga-val' style='font-size:18px;'>{esc(_struct['friday_rule'])}</div></div>"
-        f"<div class='ga-card {_struct['ov_tone']}'><div class='ga-lbl'>OVERBALANCING (PRICE & TIME)</div><div class='ga-val' style='font-size:18px;'>{esc(_struct['overbalance'])}</div></div>"
-        f"<div class='ga-card {_struct['t50_tone']}'><div class='ga-lbl'>50% TIME RETRACEMENT</div><div class='ga-val' style='font-size:18px;'>{esc(_struct['time_50'])}</div></div>"
-        f"</div>",
-        unsafe_allow_html=True,
-    )
-
-    _g_view = st.radio(
-        "GANN VIEW",
-        ["📐 Sq9 & % Levels", "⏳ Time Cycles & 4m Degrees", "📊 3-Day Swings & Eighths", "💰 Risk & Decreasing Pyramid"],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="ga_subview",
-    )
-    if _g_view == "📐 Sq9 & % Levels":
-        show_df(GA.gann_sq9_table(_gann, _eff_spot), hide_index=True)
-        if not _pct_df.empty:
-            st.markdown("##### Gann Price Percentage & Harmonic Levels")
-            show_df(_pct_df, hide_index=True)
-    elif _g_view == "⏳ Time Cycles & 4m Degrees":
-        st.markdown("##### Gann Day-Cycle & Seasonal Turn Radar")
-        show_df(_cyc_df, hide_index=True)
-        st.markdown("##### Intraday 4-Minute Degree Cycle (1° / 4m from 09:15 AM IST)")
-        show_df(_deg4_df, hide_index=True)
-    elif _g_view == "📊 3-Day Swings & Eighths":
-        if _swings.get("ready") and not _swings["swings_df"].empty:
-            st.markdown("##### Gann 3-Day Swing Pivots")
-            show_df(_swings["swings_df"], hide_index=True)
-        if not _e8_df.empty:
-            st.markdown("##### 60-Day Gann Eighths (50% Rule)")
-            show_df(_e8_df, hide_index=True)
-    else:
-        rc1, rc2, rc3 = st.columns(3)
-        _lot_sz = rc1.number_input("LOT SIZE (NIFTY=65 / BNF=30)", min_value=1, value=65 if "NIFTY 50" in idx_name else 30, step=1, key="ga_lot_sz")
-        _opt_prem = rc2.number_input("OPTION PREMIUM (₹)", min_value=5.0, value=120.0, step=5.0, key="ga_opt_prem")
-        _sl_pct = rc3.slider("OPTION STOP LOSS (%)", min_value=10, max_value=40, value=20, step=5, key="ga_sl_pct")
-        _eff_risk_rs = float(P("capital")) * (float(P("max_risk")) / 100.0)
-        _risk_per_lot = _opt_prem * (_sl_pct / 100.0) * _lot_sz
-        _allowed_lots = int(_eff_risk_rs // max(_risk_per_lot, 1.0))
-        st.markdown(
-            f"<div class='ga-grid-4'>"
-            f"<div class='ga-card info'><div class='ga-lbl'>RISK BUDGET (100% GANN)</div><div class='ga-val'>₹{_eff_risk_rs:,.0f}</div><div class='ga-sub'>Max Risk: {P('max_risk')}% | Never Avg Loss</div></div>"
-            f"<div class='ga-card warn'><div class='ga-lbl'>RISK PER LOT</div><div class='ga-val'>₹{_risk_per_lot:,.0f}</div><div class='ga-sub'>SL at ₹{_opt_prem*(1-_sl_pct/100):.1f} | Step-Down @ 3 Losses</div></div>"
-            f"<div class='ga-card bull'><div class='ga-lbl'>ALLOWED LOTS</div><div class='ga-val'>{_allowed_lots} Lot(s)</div><div class='ga-sub'>Pyramid: 100% → 50% → 30% → 20%</div></div>"
-            f"<div class='ga-card'><div class='ga-lbl'>BREAKEVEN TRAIL RULE</div><div class='ga-val' style='font-size:17px;'>Shift SL to Entry at T1</div><div class='ga-sub'>3-Day Max Time-Stop | Never Cancel SL</div></div>"
-            f"</div>",
-            unsafe_allow_html=True,
-        )
-
-
-@_ga_fragment
-def _render_vedic_tab():
-    st.markdown("### 🌌 VEDIC FINANCIAL ASTROLOGY — FULL-DAY PLAN (MUMBAI IST)")
-    if GA is None:
-        st.error(f"gann_astro.py not loaded: {GA_ERR}")
-        return
-
-    c_top1, c_top2, c_top3 = st.columns([1.2, 1.2, 1.6])
-    _sim_on = c_top1.toggle("Check Another Date / Time", value=False, key="ga_v_sim_toggle")
-    if _sim_on:
-        _sim_d = c_top2.date_input("Date", value=now_ist.date(), key="ga_v_date")
-        _sim_t = c_top3.time_input("Time (IST)", value=now_ist.time().replace(second=0, microsecond=0), key="ga_v_time")
-        _eval_dt = datetime.combine(_sim_d, _sim_t, tzinfo=IST).replace(second=0, microsecond=0)
-        _eval_iso = _eval_dt.isoformat()
-    else:
-        _eval_dt = now_ist
-        _eval_iso = _now_min_iso
-        c_top2.markdown(f"<div style='padding-top:6px;font-size:15px;color:#ccc;'>Live: <b style='color:#fff;'>{now_ist.strftime('%d %b %Y, %I:%M %p IST')}</b></div>", unsafe_allow_html=True)
-
-    _v = _cached_vedic_state(_eval_iso)
-    _day_plan = _cached_full_day_plan(_eval_dt.date().isoformat())
-    if not _v.get("ok") or not _day_plan.get("ok"):
-        st.warning(_v.get("error", "pysweph not installed."))
-        return
-
-    # 1. FULL-DAY EXECUTIVE VERDICT BANNER (LARGE, CLEAR, READABLE)
-    st.markdown(
-        f"<div class='ga-verdict-box' style='border:2px solid {_day_plan['verdict_color']};'>"
-        f"<div class='ga-lbl'>FULL-DAY ASTRO VERDICT — {esc(_day_plan['date_str'])}</div>"
-        f"<div class='ga-verdict-title' style='color:{_day_plan['verdict_color']};'>{esc(_day_plan['verdict_title'])}</div>"
-        f"<div class='ga-verdict-body'>{esc(_day_plan['verdict_summary'])}</div>"
-        f"</div>",
-        unsafe_allow_html=True,
-    )
-
-    # 2. KEY WINDOWS SUMMARY (BEST / AVOID / REVERSAL / SECTORS) — LARGE FONTS
-    st.markdown(
-        f"<div class='ga-grid-2'>"
-        f"<div class='ga-card bull'>"
-        f"  <div class='ga-lbl'>🟢 BEST TRADE WINDOWS (CLEAN FLOW)</div>"
-        f"  <div class='ga-val' style='font-size:18px;'>{esc(_day_plan['best_windows'])}</div>"
-        f"</div>"
-        f"<div class='ga-card bear'>"
-        f"  <div class='ga-lbl'>🔴 AVOID / TRAP WINDOWS (DO NOT CHASE)</div>"
-        f"  <div class='ga-val' style='font-size:18px;'>{esc(_day_plan['avoid_windows'])}</div>"
-        f"</div>"
-        f"<div class='ga-card info'>"
-        f"  <div class='ga-lbl'>🌙 KEY MOON REVERSAL TIMES</div>"
-        f"  <div class='ga-val' style='font-size:18px;'>{esc(_day_plan['reversal_times'])}</div>"
-        f"</div>"
-        f"<div class='ga-card warn'>"
-        f"  <div class='ga-lbl'>🎯 RULING SECTORS TODAY</div>"
-        f"  <div class='ga-val' style='font-size:18px;'>{esc(_day_plan['sector_focus'])}</div>"
-        f"</div>"
-        f"</div>",
-        unsafe_allow_html=True,
-    )
-
-    # 3. FULL-DAY TIMELINE vs NEXT 10 DAYS OUTLOOK
-    _simple_view = st.radio(
-        "VIEW",
-        ["📋 Full-Day Intraday Action Plan (09:15 – 03:30 IST)", "📅 Next 10 Days Astro Outlook"],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="ga_v_simple_view",
-    )
-    if _simple_view == "📋 Full-Day Intraday Action Plan (09:15 – 03:30 IST)":
-        show_df(_day_plan["timeline_df"], hide_index=True)
-    else:
-        _rm = _cached_roadmap(_eval_dt.date().isoformat())
-        if not _rm.empty:
-            _clean_cols = [c for c in ["Date", "Trading Plan", "Trap Flags", "Sector Focus"] if c in _rm.columns]
-            show_df(_rm[_clean_cols], hide_index=True)
-
-    # 4. ALL ADVANCED JYOTISH DATA IN ONE COLLAPSED EXPANDER
-    with st.expander("📚 Advanced Jyotish Details (Hora, Tajaka, Dignities, Panchanga, SBC Vedha)"):
-        _adv = st.radio(
-            "ADV",
-            ["Hourly Hora", "Tajaka Aspects", "Graha Dignities", "Panchanga & Vedha"],
-            horizontal=True,
-            label_visibility="collapsed",
-            key="ga_v_adv",
-        )
-        if _adv == "Hourly Hora":
-            show_df(_v["hora_df"], hide_index=True)
-        elif _adv == "Tajaka Aspects":
-            show_df(_v["tajaka_df"], hide_index=True) if not _v["tajaka_df"].empty else st.info("None active.")
-        elif _adv == "Graha Dignities":
-            show_df(_v["graha_df"], hide_index=True)
-        else:
-            st.write(f"**Tithi & Karana:** {_v['tithi']} | {_v['karana']}")
-            st.write(f"**Nakshatra:** {_v['nakshatra']} | **Sun-Moon Yoga:** {_v['sm_yoga']} | **Tara:** {_v['tara_bala']}")
-            st.write(f"**SBC Malefic Vedha:** {_v['sbc_mal_vedha']} | **Latta:** {_v['latta']}")
-            st.write(f"**Macro Yogas:** {_v['yogas']}")
-            st.write(f"**Argala on Moon:** {_v['argala_moon']}")
-
-
-with tab12:
-    _render_gann_tab()
-
-with tab13:
-    _render_vedic_tab()
